@@ -1,0 +1,71 @@
+# Mini-projet : WordPress dockerisé (architecture LAMP)
+#   L = Linux (Debian dans chaque image)
+#   A = serveur web Nginx (image perso "web")   -> sert les fichiers statiques et relaie le PHP
+#   M = MariaDB (image perso "db")
+#   P = PHP 8.2-FPM + WordPress (image perso "wordpress")
+name: wp_lamp
+
+services:
+  db:
+    build: ./db
+    image: isg/wp-mariadb:1.0
+    container_name: wp_db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${MYSQL_DATABASE}
+      MARIADB_USER: ${MYSQL_USER}
+      MARIADB_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - db_data:/var/lib/mysql          # données persistantes
+    networks:
+      - wp_network
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  wordpress:
+    build: ./php-wordpress
+    image: isg/wp-php-fpm:1.0
+    container_name: wp_php
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: ${MYSQL_DATABASE}
+      WORDPRESS_DB_USER: ${MYSQL_USER}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD}
+      WORDPRESS_SALT: ${WORDPRESS_SALT}
+    volumes:
+      - wp_files:/var/www/html          # code WordPress + uploads, partagé avec Nginx
+    networks:
+      - wp_network
+
+  web:
+    build: ./web
+    image: isg/wp-nginx:1.0
+    container_name: wp_web
+    restart: unless-stopped
+    depends_on:
+      - wordpress
+    ports:
+      - "${WEB_PORT:-8000}:80"
+    volumes:
+      - wp_files:/var/www/html:ro
+    networks:
+      - wp_network
+
+networks:
+  wp_network:
+    name: wp_network
+    driver: bridge
+
+volumes:
+  db_data:
+    name: wp_db_data
+  wp_files:
+    name: wp_files
